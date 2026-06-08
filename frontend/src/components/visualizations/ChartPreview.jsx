@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useCallback } from "react";
 import {
   ComposedChart,
   Bar,
@@ -26,6 +26,7 @@ import {
   RadialBarChart,
   RadialBar,
   ReferenceLine,
+  ReferenceArea,
   Brush,
   Treemap,
   Sector,
@@ -151,6 +152,306 @@ const ChartCrosshair = (props) => {
   );
 };
 
+/* ─── Shared chart zoom hook ─────────────────────────────────────────────── */
+function useChartZoom(data, xField, yFields) {
+  const [left, setLeft]       = useState("dataMin");
+  const [right, setRight]     = useState("dataMax");
+  const [yBottom, setYBottom] = useState("auto");
+  const [yTop, setYTop]       = useState("auto");
+  const [refAreaLeft, setRefAreaLeft]   = useState("");
+  const [refAreaRight, setRefAreaRight] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [zoomed, setZoomed]   = useState(false);
+
+  const allY = useMemo(() => {
+    const vals = [];
+    (data || []).forEach(row => {
+      (yFields || []).forEach(f => {
+        const v = Number(row[f]);
+        if (isFinite(v)) vals.push(v);
+      });
+    });
+    return vals;
+  }, [data, yFields]);
+
+  const resetZoom = useCallback(() => {
+    setLeft("dataMin"); setRight("dataMax");
+    setYBottom("auto"); setYTop("auto");
+    setRefAreaLeft(""); setRefAreaRight("");
+    setSliceIdxL(null); setSliceIdxR(null);
+    setSelecting(false); setZoomed(false);
+  }, []);
+
+  const onMouseDown = useCallback((e) => {
+    if (e?.activeLabel) { setRefAreaLeft(e.activeLabel); setSelecting(true); }
+  }, []);
+
+  const onMouseMove = useCallback((e) => {
+    if (selecting && e?.activeLabel) setRefAreaRight(e.activeLabel);
+  }, [selecting]);
+
+  const [sliceIdxL, setSliceIdxL] = useState(null);
+  const [sliceIdxR, setSliceIdxR] = useState(null);
+
+  const onMouseUp = useCallback((data) => {
+    let [l, r] = [refAreaLeft, refAreaRight];
+    setSelecting(false);
+    if (!l || !r || l === r) { setRefAreaLeft(""); setRefAreaRight(""); return; }
+
+    const items = data || [];
+    const li = items.findIndex(row => String(row[xField]) === String(l));
+    const ri = items.findIndex(row => String(row[xField]) === String(r));
+    const [idxL, idxR] = li <= ri ? [li, ri] : [ri, li];
+    if (idxL < 0 || idxR < 0) { setRefAreaLeft(""); setRefAreaRight(""); return; }
+
+    const slice = items.slice(idxL, idxR + 1);
+    const sliceY = [];
+    slice.forEach(row => (yFields || []).forEach(f => { const v = Number(row[f]); if (isFinite(v)) sliceY.push(v); }));
+    const yMin = sliceY.length ? Math.min(...sliceY) : "auto";
+    const yMax = sliceY.length ? Math.max(...sliceY) : "auto";
+    const pad = sliceY.length ? (yMax - yMin) * 0.08 : 0;
+
+    setLeft(l); setRight(r);
+    setSliceIdxL(idxL); setSliceIdxR(idxR);
+    setYBottom(yMin !== "auto" ? yMin - pad : "auto");
+    setYTop(yMax !== "auto" ? yMax + pad : "auto");
+    setRefAreaLeft(""); setRefAreaRight("");
+    setZoomed(true);
+  }, [refAreaLeft, refAreaRight, xField, yFields]);
+
+  const filterData = useCallback((data) => {
+    if (!zoomed || sliceIdxL === null || sliceIdxR === null) return data;
+    return data.slice(sliceIdxL, sliceIdxR + 1);
+  }, [zoomed, sliceIdxL, sliceIdxR]);
+
+  const onWheel = useCallback((e) => {
+    e.preventDefault();
+    if (allY.length === 0) return;
+    const curBottom = yBottom === "auto" ? Math.min(...allY) : yBottom;
+    const curTop    = yTop    === "auto" ? Math.max(...allY) : yTop;
+    const delta = (curTop - curBottom) * 0.12 * (e.deltaY > 0 ? 1 : -1);
+    setYBottom(curBottom + delta);
+    setYTop(curTop - delta);
+    setZoomed(true);
+  }, [yBottom, yTop, allY]);
+
+  const referenceArea = (selecting && refAreaLeft && refAreaRight) ? (
+    <ReferenceArea
+      yAxisId="left"
+      x1={refAreaLeft}
+      x2={refAreaRight}
+      strokeOpacity={0.3}
+      fill="var(--color-accent)"
+      fillOpacity={0.12}
+      stroke="var(--color-accent)"
+    />
+  ) : null;
+
+  return {
+    left, right, yBottom, yTop,
+    zoomed, onMouseDown, onMouseMove, onMouseUp, onWheel, resetZoom,
+    referenceArea, filterData,
+  };
+}
+
+/* ─── Zoomable Candlestick Chart ─────────────────────────────────────────── */
+function CandlestickChart({ candleData, xField, config, getFieldVal }) {
+  const upColor   = config.candle_up   || "#22c55e";
+  const downColor = config.candle_down || "#ef4444";
+  const wickW = config.candle_wick_width ?? 2;
+  const bodyW = config.candle_body_width ?? 10;
+
+  // ── Zoom state ──
+  const [left, setLeft]   = useState("dataMin");
+  const [right, setRight] = useState("dataMax");
+  const [yBottom, setYBottom] = useState("auto");
+  const [yTop, setYTop]       = useState("auto");
+  const [refAreaLeft, setRefAreaLeft]   = useState("");
+  const [refAreaRight, setRefAreaRight] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+
+  const allY = useMemo(() => {
+    const vals = [];
+    candleData.forEach(d => { vals.push(d._high, d._low); });
+    return vals.filter(v => isFinite(v));
+  }, [candleData]);
+
+  // Nice initial Y domain
+  const niceDomain = useMemo(() => {
+    if (!allY.length) return ["auto", "auto"];
+    const rawMin = Math.min(...allY);
+    const rawMax = Math.max(...allY);
+    const range   = rawMax - rawMin || 1;
+    const roughStep = range / 6;
+    const mag  = Math.pow(10, Math.floor(Math.log10(roughStep)));
+    const norm = roughStep / mag;
+    const step = norm <= 1 ? mag : norm <= 2 ? 2 * mag : norm <= 5 ? 5 * mag : 10 * mag;
+    const nMin = rawMin >= 0
+      ? Math.max(0, Math.floor((rawMin - step) / step) * step)
+      : Math.floor((rawMin - step) / step) * step;
+    const nMax = Math.ceil((rawMax + step) / step) * step;
+    return [nMin, nMax];
+  }, [allY]);
+
+  const resetZoom = () => {
+    setLeft("dataMin"); setRight("dataMax");
+    setYBottom("auto"); setYTop("auto");
+    setZoomed(false);
+  };
+
+  const applyZoom = () => {
+    let [l, r] = [refAreaLeft, refAreaRight];
+    if (l === r || !l || !r) { setSelecting(false); setRefAreaLeft(""); setRefAreaRight(""); return; }
+
+    // Find indices
+    const li = candleData.findIndex(d => getFieldVal(d, xField) === l);
+    const ri = candleData.findIndex(d => getFieldVal(d, xField) === r);
+    const [idxL, idxR] = li < ri ? [li, ri] : [ri, li];
+    if (idxL < 0 || idxR < 0) { setSelecting(false); return; }
+
+    // Y domain from sliced data
+    const slice = candleData.slice(idxL, idxR + 1);
+    const highs = slice.map(d => d._high);
+    const lows  = slice.map(d => d._low);
+    const yMin  = Math.min(...lows);
+    const yMax  = Math.max(...highs);
+    const pad   = (yMax - yMin) * 0.05;
+
+    setLeft(l); setRight(r);
+    setYBottom(yMin - pad); setYTop(yMax + pad);
+    setRefAreaLeft(""); setRefAreaRight("");
+    setSelecting(false);
+    setZoomed(true);
+  };
+
+  // Mouse-wheel zoom on Y axis
+  const onWheel = useCallback((e) => {
+    e.preventDefault();
+    const currentBottom = yBottom === "auto" ? Math.min(...allY) : yBottom;
+    const currentTop    = yTop    === "auto" ? Math.max(...allY) : yTop;
+    const range = currentTop - currentBottom;
+    const delta = range * 0.1 * (e.deltaY > 0 ? 1 : -1);
+    setYBottom(currentBottom + delta);
+    setYTop(currentTop - delta);
+    setZoomed(true);
+  }, [yBottom, yTop, allY]);
+
+  return (
+    <div className="relative h-full w-full" onWheel={onWheel}>
+      {/* Reset zoom button */}
+      {zoomed && (
+        <button
+          onClick={resetZoom}
+          className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-lg bg-accent/20 border border-accent/30 text-accent text-[10px] font-black uppercase tracking-wider hover:bg-accent/30 transition-all"
+        >
+          Reset Zoom
+        </button>
+      )}
+
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart
+          data={candleData}
+          margin={{ top: 20, right: 30, left: 10, bottom: 40 }}
+          onMouseDown={e => { if (e?.activeLabel) { setRefAreaLeft(e.activeLabel); setSelecting(true); } }}
+          onMouseMove={e => { if (selecting && e?.activeLabel) setRefAreaRight(e.activeLabel); }}
+          onMouseUp={applyZoom}
+        >
+          <CartesianGrid
+            strokeDasharray="3 3"
+            stroke="#ffffff"
+            strokeOpacity={0.2}
+            horizontal={config.show_grid !== false}
+            vertical={!!config.show_grid_x}
+            yAxisId="left"
+          />
+          <XAxis
+            xAxisId={0}
+            dataKey={xField}
+            allowDataOverflow
+            domain={[left, right]}
+            stroke="var(--color-text-tertiary)"
+            fontSize={12}
+            fontWeight="bold"
+            tickLine={false}
+            axisLine={{ stroke: "var(--color-border-muted)" }}
+            tickMargin={12}
+            tick={{ angle: config.axis_x_rotation || 0, textAnchor: config.axis_x_rotation ? (config.axis_x_rotation < 0 ? "end" : "start") : "middle" }}
+          />
+          <XAxis xAxisId={1} dataKey={xField} hide={true} allowDataOverflow domain={[left, right]} />
+          <YAxis
+            yAxisId="left"
+            allowDataOverflow
+            domain={zoomed ? [yBottom, yTop] : niceDomain}
+            stroke="var(--color-text-tertiary)"
+            fontSize={12}
+            fontWeight="bold"
+            tickLine={false}
+            axisLine={false}
+            tickMargin={12}
+            tickFormatter={formatValue}
+            tickCount={6}
+            width={80}
+          />
+          <Tooltip
+            cursor={{ stroke: "var(--color-text-quaternary)", strokeWidth: 1 }}
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const d = payload[0].payload;
+              return (
+                <div className="glass px-4 py-3 rounded-xl border border-white/10 shadow-2xl">
+                  <p className="text-[11px] font-black text-text-quaternary uppercase tracking-widest mb-2 border-b border-white/5 pb-1">
+                    {String(getFieldVal(d, xField))}
+                  </p>
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+                    {[["Open", d._open, null], ["High", d._high, null], ["Low", d._low, null], ["Close", d._close, d._isUp ? upColor : downColor]].map(([lbl, val, clr]) => (
+                      <>
+                        <span key={lbl+"l"} className="text-[10px] text-text-tertiary font-bold uppercase">{lbl}:</span>
+                        <span key={lbl+"v"} className="text-[12px] font-black text-right" style={{ color: clr || "white" }}>{formatTooltipValue(val)}</span>
+                      </>
+                    ))}
+                  </div>
+                </div>
+              );
+            }}
+          />
+          <Bar xAxisId={0} yAxisId="left" dataKey="_wick" barSize={wickW} isAnimationActive={false}>
+            {candleData.map((d, i) => <Cell key={i} fill={d._isUp ? upColor : downColor} />)}
+          </Bar>
+          <Bar xAxisId={1} yAxisId="left" dataKey="_body" barSize={bodyW} isAnimationActive={false}>
+            {candleData.map((d, i) => <Cell key={i} fill={d._isUp ? upColor : downColor} />)}
+          </Bar>
+
+          {/* Drag-select zoom region */}
+          {selecting && refAreaLeft && refAreaRight && (
+            <ReferenceArea
+              xAxisId={0}
+              yAxisId="left"
+              x1={refAreaLeft}
+              x2={refAreaRight}
+              strokeOpacity={0.3}
+              fill="var(--color-accent)"
+              fillOpacity={0.15}
+              stroke="var(--color-accent)"
+            />
+          )}
+
+          {config.brush_enabled && (
+            <Brush dataKey={xField} height={30} stroke="var(--color-accent)" fill="var(--color-bg-muted)" travellerWidth={10} />
+          )}
+        </ComposedChart>
+      </ResponsiveContainer>
+
+      {/* Hint */}
+      {!zoomed && (
+        <div className="absolute bottom-10 right-3 text-[9px] text-text-quaternary opacity-40 pointer-events-none select-none">
+          Drag to zoom · Scroll to zoom Y
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ChartPreview({
   data,
   config,
@@ -161,11 +462,20 @@ export default function ChartPreview({
   onRemove,
   isEditing,
   isBuilder = false,
+  hideHeader = false,
 }) {
   const [aggMode, setAggMode] = useState(config.agg_mode || "sum");
   const [mapTooltip, setMapTooltip] = useState(null);
   const [activePieIndex, setActivePieIndex] = useState(-1);
   const containerRef = useRef(null);
+
+  // Zoom state for all axis-based charts (bar, line, area, composed, scatter, etc.)
+  const _zoomYFields = config?.y_fields?.length ? config.y_fields : (config?.y_field ? [config.y_field] : []);
+  const _zoomXField  = config?.x_field || config?.x_fields?.[0] || "";
+  const zoom = useChartZoom(data, _zoomXField, _zoomYFields);
+  // Reset zoom when chart type or dataset changes
+  const _prevChartType = useRef(config?.chart_type);
+  if (_prevChartType.current !== config?.chart_type) { _prevChartType.current = config?.chart_type; zoom.resetZoom(); }
 
   // 2. Data Resolution Helper
   const getFieldVal = (row, field) => {
@@ -1127,6 +1437,33 @@ export default function ChartPreview({
       );
     }
 
+    // ── Nice axis domain: rounds to clean multiples of 1/2/5 × 10^n ──
+    const calcNiceDomain = (fields, data, padFactor = 0.05) => {
+      const vals = [];
+      (data || resolvedData).forEach(row =>
+        (fields || []).forEach(f => { const v = Number(row[f]); if (isFinite(v)) vals.push(v); })
+      );
+      if (!vals.length) return ["auto", "auto"];
+
+      const rawMin = Math.min(...vals);
+      const rawMax = Math.max(...vals);
+      const range  = rawMax - rawMin || Math.abs(rawMax) || 1;
+
+      // Pick a nice step size
+      const roughStep = range / 6;
+      const mag  = Math.pow(10, Math.floor(Math.log10(roughStep)));
+      const norm = roughStep / mag;
+      const niceStep = norm <= 1 ? mag : norm <= 2 ? 2 * mag : norm <= 5 ? 5 * mag : 10 * mag;
+
+      const pad   = niceStep * Math.max(1, Math.round(range * padFactor / niceStep));
+      const niceMin = rawMin >= 0
+        ? Math.max(0, Math.floor((rawMin - pad) / niceStep) * niceStep)
+        : Math.floor((rawMin - pad) / niceStep) * niceStep;
+      const niceMax = Math.ceil((rawMax + pad) / niceStep) * niceStep;
+
+      return [niceMin, niceMax];
+    };
+
     // ── Universal Axis Helper ──
     const getAxisProps = (prefix) => {
       const mode = config[`${prefix}_mode`] || "smart";
@@ -1139,18 +1476,17 @@ export default function ChartPreview({
         chartType === "percent_area" ||
         config.stacking === "percent";
 
+      const fields = prefix === "axis_y" ? yFields : yFields.filter(f => (config.y_axis_assign?.[f] || "left") === "right");
+
       if (isPercent) {
         domain = [0, 100];
       } else if (mode === "zero") {
-        domain = [0, (max) => max * 1.1];
+        domain = [0, (max) => Math.ceil(max * 1.1 / 10) * 10];
       } else if (mode === "manual") {
         domain = [minV ?? "auto", maxV ?? "auto"];
       } else {
-        // Smart mode: add padding to prevent jumping
-        domain = [
-          (min) => (min < 0 ? min * 1.1 : min * 0.95),
-          (max) => (max < 0 ? max * 0.95 : max * 1.1),
-        ];
+        // Smart mode: nice rounded domain
+        domain = calcNiceDomain(fields);
       }
 
       return { domain, scale: "linear" };
@@ -1405,11 +1741,6 @@ export default function ChartPreview({
         );
       }
 
-      const upColor = config.candle_up || "#22c55e";
-      const downColor = config.candle_down || "#ef4444";
-      const wickW = config.candle_wick_width ?? 2;
-      const bodyW = config.candle_body_width ?? 10;
-
       const candleData = (trendData || resolvedData).map((row) => {
         const o = Number(getFieldVal(row, openField)) || 0;
         const h = Number(getFieldVal(row, highField)) || 0;
@@ -1427,153 +1758,13 @@ export default function ChartPreview({
         };
       });
 
-      const primaryAxis = getAxisProps("axis_y");
-
       return (
-        <ChartContainer config={chartConfig} className="h-full w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart
-              data={candleData}
-              margin={{ top: 20, right: 30, left: 10, bottom: 40 }}
-            >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke="#ffffff"
-                strokeOpacity={0.2}
-                horizontal={config.show_grid !== false}
-                vertical={!!config.show_grid_x}
-                yAxisId="left"
-              />
-              <XAxis
-                xAxisId={0}
-                dataKey={xField}
-                stroke="var(--color-text-tertiary)"
-                fontSize={12}
-                fontWeight="bold"
-                tickLine={false}
-                axisLine={{ stroke: "var(--color-border-muted)" }}
-                tickMargin={12}
-                tick={{
-                  angle: config.axis_x_rotation || 0,
-                  textAnchor: config.axis_x_rotation
-                    ? config.axis_x_rotation < 0
-                      ? "end"
-                      : "start"
-                    : "middle",
-                }}
-              />
-              <XAxis xAxisId={1} dataKey={xField} hide={true} />
-              <YAxis
-                yAxisId="left"
-                domain={primaryAxis.domain}
-                scale={primaryAxis.scale}
-                stroke="var(--color-text-tertiary)"
-                fontSize={12}
-                fontWeight="bold"
-                tickLine={false}
-                axisLine={false}
-                tickMargin={12}
-                tickFormatter={formatValue}
-                tickCount={6}
-                width={80}
-              />
-              <ChartTooltip
-                cursor={{ fill: "var(--color-bg-muted)", opacity: 0.5 }}
-                content={({ active, payload }) => {
-                  if (active && payload && payload.length) {
-                    const d = payload[0].payload;
-                    return (
-                      <div className="glass px-4 py-3 rounded-xl border border-white/10 shadow-2xl">
-                        <p className="text-[11px] font-black text-text-quaternary uppercase tracking-widest mb-2 border-b border-white/5 pb-1">
-                          {String(getFieldVal(d, xField))}
-                        </p>
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-1">
-                          <span className="text-[10px] text-text-tertiary font-bold uppercase">
-                            Open:
-                          </span>
-                          <span className="text-[12px] text-white font-black text-right">
-                            {formatTooltipValue(d._open)}
-                          </span>
-
-                          <span className="text-[10px] text-text-tertiary font-bold uppercase">
-                            High:
-                          </span>
-                          <span className="text-[12px] text-white font-black text-right">
-                            {formatTooltipValue(d._high)}
-                          </span>
-
-                          <span className="text-[10px] text-text-tertiary font-bold uppercase">
-                            Low:
-                          </span>
-                          <span className="text-[12px] text-white font-black text-right">
-                            {formatTooltipValue(d._low)}
-                          </span>
-
-                          <span className="text-[10px] text-text-tertiary font-bold uppercase">
-                            Close:
-                          </span>
-                          <span
-                            className="text-[12px] font-black text-right"
-                            style={{ color: d._isUp ? upColor : downColor }}
-                          >
-                            {formatTooltipValue(d._close)}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  }
-                  return null;
-                }}
-              />
-              <Bar
-                xAxisId={0}
-                yAxisId="left"
-                dataKey="_wick"
-                barSize={wickW}
-                isAnimationActive={config.animation_enabled !== false}
-              >
-                {candleData.map((d, i) => (
-                  <Cell key={i} fill={d._isUp ? upColor : downColor} />
-                ))}
-              </Bar>
-              <Bar
-                xAxisId={1}
-                yAxisId="left"
-                dataKey="_body"
-                barSize={bodyW}
-                isAnimationActive={config.animation_enabled !== false}
-              >
-                {candleData.map((d, i) => (
-                  <Cell key={i} fill={d._isUp ? upColor : downColor} />
-                ))}
-              </Bar>
-              {config.show_trend_line && (
-                <Line
-                  xAxisId={0}
-                  yAxisId="left"
-                  type="monotone"
-                  dataKey="_trend"
-                  stroke="var(--color-accent)"
-                  strokeWidth={2}
-                  strokeDasharray="5 5"
-                  dot={false}
-                  activeDot={false}
-                  name="Trend Line"
-                  isAnimationActive={config.animation_enabled !== false}
-                />
-              )}
-              {config.brush_enabled && (
-                <Brush
-                  dataKey={xField}
-                  height={30}
-                  stroke="var(--color-accent)"
-                  fill="var(--color-bg-muted)"
-                  travellerWidth={10}
-                />
-              )}
-            </ComposedChart>
-          </ResponsiveContainer>
-        </ChartContainer>
+        <CandlestickChart
+          candleData={candleData}
+          xField={xField}
+          config={config}
+          getFieldVal={getFieldVal}
+        />
       );
     }
 
@@ -2082,11 +2273,26 @@ export default function ChartPreview({
     const finalData = trendData || stackedResolvedData;
 
     return (
+      <div className="relative h-full w-full" onWheel={!isHorizontal ? zoom.onWheel : undefined}>
+        {/* Reset zoom button */}
+        {zoom.zoomed && (
+          <button
+            onClick={zoom.resetZoom}
+            className="absolute top-2 right-2 z-10 px-2.5 py-1 rounded-lg bg-accent/20 border border-accent/30 text-accent text-[10px] font-black uppercase tracking-wider hover:bg-accent/30 transition-all"
+          >
+            Reset Zoom
+          </button>
+        )}
+        {!zoom.zoomed && (
+          <div className="absolute bottom-2 right-3 z-10 text-[9px] text-text-quaternary opacity-30 pointer-events-none select-none">
+            Drag to zoom · Scroll to zoom Y
+          </div>
+        )}
       <ChartContainer config={chartConfig} className="h-full w-full">
         <ComposedChart
-          data={finalData}
+          data={zoom.filterData(finalData)}
           layout={isHorizontal ? "vertical" : "horizontal"}
-          barCategoryGap="20%"
+          barCategoryGap={`${config.bar_category_gap ?? 20}%`}
           barGap={2}
           margin={{
             top: 20,
@@ -2096,6 +2302,9 @@ export default function ChartPreview({
               ? Math.abs(config.axis_x_rotation) * 0.8 + 20
               : 5,
           }}
+          onMouseDown={zoom.onMouseDown}
+          onMouseMove={zoom.onMouseMove}
+          onMouseUp={() => zoom.onMouseUp(finalData)}
         >
           {(isStackedArea || isPercentArea) && gradientDefs}
           {(config.conditional_color || chartType === "bar") && (
@@ -2200,6 +2409,7 @@ export default function ChartPreview({
               <XAxis
                 dataKey={xField}
                 type="category"
+                allowDataOverflow
                 tick={{
                   fill: "var(--color-text-tertiary)",
                   fontSize: 15,
@@ -2223,7 +2433,8 @@ export default function ChartPreview({
               <YAxis
                 yAxisId="left"
                 type="number"
-                domain={primaryAxis.domain}
+                allowDataOverflow
+                domain={zoom.zoomed ? [zoom.yBottom, zoom.yTop] : primaryAxis.domain}
                 scale={primaryAxis.scale}
                 label={
                   config.axis_y_label
@@ -2376,7 +2587,7 @@ export default function ChartPreview({
                     if (isAnyStacked) return [0, 0, 0, 0];
                     return [r, r, 0, 0];
                   })()}
-                  maxBarSize={isHorizontal ? 40 : 60}
+                  maxBarSize={config.bar_max_width ?? (isHorizontal ? 40 : 60)}
                   isAnimationActive={config.animation_enabled !== false}
                   layout={isHorizontal ? "vertical" : "horizontal"}
                 >
@@ -2548,18 +2759,20 @@ export default function ChartPreview({
               isAnimationActive={config.animation_enabled !== false}
             />
           )}
+          {zoom.referenceArea}
         </ComposedChart>
       </ChartContainer>
+      </div>
     );
   };
 
   return (
     <div
-      className="flex flex-col h-full w-full p-2.5 group/preview"
-      style={{ background: "var(--color-bg-raised)" }}
+      className="flex flex-col w-full p-2.5 group/preview"
+      style={{ background: "var(--color-bg-raised)", height: '100%', minHeight: 0 }}
     >
       {/* ── HEADER ── */}
-      <div className="relative flex items-center justify-between mb-2 z-20 shrink-0">
+      {!hideHeader && <div className="relative flex items-center justify-between mb-2 z-20 shrink-0">
         <div
           className="flex-1 drag-handle cursor-move select-none min-w-0"
           title="Drag to move widget"
@@ -2757,7 +2970,7 @@ export default function ChartPreview({
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* Content fills remaining height exactly — NO extra wrapping overflow */}
       <div className="flex-1 min-h-0 relative overflow-hidden">

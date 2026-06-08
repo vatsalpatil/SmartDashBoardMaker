@@ -21,6 +21,10 @@ export default function ChartBuilder({
 }) {
   const [activeTab, setActiveTab] = useState('data');
 
+  useEffect(() => {
+    setActiveTab('data');
+  }, [config?.chart_type]);
+
   const update = (patch) => onConfigChange({ ...config, ...patch });
 
   const safeColumns = (columns || []).map((c) =>

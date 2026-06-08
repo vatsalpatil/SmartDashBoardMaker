@@ -759,8 +759,8 @@ body.qb-resizing {
   transition: all 150ms ease;
   border: 1px solid var(--color-border-default);
   white-space: nowrap;
-  text-transform: uppercase;
-  letter-spacing: 0.025em;
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .qb-btn--primary {
@@ -768,8 +768,8 @@ body.qb-resizing {
   color: #fff;
   border-color: #000;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.025em;
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .qb-btn--primary:hover:not(:disabled) {

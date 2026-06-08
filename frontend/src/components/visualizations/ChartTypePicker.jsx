@@ -1,232 +1,168 @@
 import { useState, useMemo } from 'react';
+import { Search, Star, Check, ChevronRight } from 'lucide-react';
 import {
-  BarChart3, LineChart, PieChart, TrendingUp, Table2, Hash,
-  ScatterChart, Layers, Activity, Search, Star, Clock,
-  ChevronDown, ChevronRight, Check, Globe,
+  BarChart3, LineChart, PieChart, TrendingUp, Table2,
+  ScatterChart, Layers, Activity, Globe, Zap,
 } from 'lucide-react';
-import { Input } from '../ui/Input';
-import { CHART_CATALOG, PRESET_MAP } from '../../lib/chartPresets';
+import { CHART_CATALOG, CHART_CATEGORIES, PRESET_MAP, sanitizeConfigForType } from '../../lib/chartPresets';
 
-const ICON_MAP = {
-  LineChart, TrendingUp, BarChart3, PieChart,
-  ScatterChart, Layers, Activity, Table2, Hash, Globe,
-};
+const CAT_ICON_MAP = { BarChart3, LineChart, TrendingUp, PieChart, ScatterChart, Layers, Activity, Table2, Globe, Zap };
+
+const GROUPED = (() => {
+  const g = {};
+  CHART_CATEGORIES.forEach(cat => { g[cat.id] = { ...cat, items: [] }; });
+  CHART_CATALOG.forEach(c => { if (g[c.category]) g[c.category].items.push(c); });
+  return CHART_CATEGORIES.map(cat => g[cat.id]).filter(g => g.items.length > 0);
+})();
 
 export default function ChartTypePicker({ config, onConfigChange }) {
-  const [search, setSearch] = useState('');
   const activeType = config?.chart_type || 'bar';
-  const activePreset = config?.chart_preset || null;
-
-  // Find which category the active type belongs to
-  const initialActiveCatId = useMemo(() => {
-    for (const cat of CHART_CATALOG) {
-      if (cat.presets.some(p => p.id === activePreset || p.overrides.chart_type === activeType)) {
-        return cat.id;
-      }
-    }
-    return 'bar';
-  }, [activeType, activePreset]);
-
-  const [expandedCat, setExpandedCat] = useState(initialActiveCatId);
-
-  // Recent presets from localStorage
-  const [recentIds, setRecentIds] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('chart_recents') || '[]'); } catch { return []; }
+  const [search, setSearch] = useState('');
+  const [openCats, setOpenCats] = useState(() => {
+    const cat = CHART_CATALOG.find(c => c.chart_type === activeType)?.category;
+    return cat ? [cat] : [GROUPED[0]?.id];
   });
   const [favorites, setFavorites] = useState(() => {
     try { return JSON.parse(localStorage.getItem('chart_favorites') || '[]'); } catch { return []; }
   });
 
-  const addRecent = (presetId) => {
-    const updated = [presetId, ...recentIds.filter(r => r !== presetId)].slice(0, 6);
-    setRecentIds(updated);
-    localStorage.setItem('chart_recents', JSON.stringify(updated));
+  const toggleFav = (e, id) => {
+    e.stopPropagation();
+    const next = favorites.includes(id) ? favorites.filter(f => f !== id) : [...favorites, id];
+    setFavorites(next);
+    localStorage.setItem('chart_favorites', JSON.stringify(next));
   };
-  const toggleFav = (presetId) => {
-    const updated = favorites.includes(presetId)
-      ? favorites.filter(f => f !== presetId)
-      : [...favorites, presetId];
-    setFavorites(updated);
-    localStorage.setItem('chart_favorites', JSON.stringify(updated));
-  };
-
-  const handleSelect = (preset) => {
-    addRecent(preset.id);
-    onConfigChange({ ...config, ...preset.overrides, chart_preset: preset.id });
-  };
-
-  // Filtered catalog
-  const filtered = useMemo(() => {
-    if (!search) return CHART_CATALOG;
-    const q = search.toLowerCase();
-    return CHART_CATALOG.map(cat => ({
-      ...cat,
-      presets: cat.presets.filter(p =>
-        p.label.toLowerCase().includes(q) ||
-        p.desc.toLowerCase().includes(q) ||
-        cat.label.toLowerCase().includes(q)
-      ),
-    })).filter(cat => cat.presets.length > 0);
-  }, [search]);
 
   const toggleCat = (catId) => {
-    setExpandedCat(prev => prev === catId ? null : catId);
+    setOpenCats(prev => prev.includes(catId) ? prev.filter(c => c !== catId) : [...prev, catId]);
   };
 
-  const isActive = (preset) => {
-    if (activePreset) return preset.id === activePreset;
-    return preset.overrides.chart_type === activeType;
+  const handleSelect = (chart) => {
+    onConfigChange(sanitizeConfigForType(chart.chart_type, config));
   };
 
-  const renderPresetButton = (preset, showCategory = false) => {
-    const active = isActive(preset);
-    const isFav = favorites.includes(preset.id);
+  const filteredGroups = useMemo(() => {
+    if (!search) return GROUPED;
+    const q = search.toLowerCase();
+    return GROUPED.map(g => ({
+      ...g,
+      items: g.items.filter(c =>
+        c.label.toLowerCase().includes(q) ||
+        c.desc.toLowerCase().includes(q)
+      ),
+    })).filter(g => g.items.length > 0);
+  }, [search]);
+
+  const favItems = favorites.map(id => PRESET_MAP[id]).filter(Boolean);
+
+  const renderItem = (chart) => {
+    const isActive = activeType === chart.chart_type;
+    const isFav = favorites.includes(chart.id);
     return (
       <button
-        key={preset.id}
-        onClick={() => handleSelect(preset)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: '8px',
-          padding: '6px 10px', width: '100%', textAlign: 'left',
-          borderRadius: 'var(--radius-md)', border: 'none', cursor: 'pointer',
-          background: active ? 'var(--accent-light)' : 'transparent',
-          color: active ? 'var(--accent)' : 'var(--text-primary)',
-          transition: 'all 0.12s', fontSize: '0.74rem', fontWeight: active ? 600 : 400,
-          fontFamily: 'var(--font-sans)', position: 'relative',
-        }}
-        onMouseEnter={e => { if (!active) e.currentTarget.style.background = 'var(--bg-hover)'; }}
-        onMouseLeave={e => { if (!active) e.currentTarget.style.background = 'transparent'; }}
+        key={chart.id}
+        onClick={() => handleSelect(chart)}
+        className={[
+          'group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left transition-all duration-150',
+          isActive
+            ? 'bg-accent/10 border border-accent/25'
+            : 'border border-transparent hover:bg-white/[0.04] hover:border-white/[0.06]',
+        ].join(' ')}
       >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            {active && <Check size={10} />}
-            <span style={{ fontWeight: 600 }}>{preset.label}</span>
-          </div>
-          {showCategory && (
-            <span style={{ fontSize: '0.6rem', color: 'var(--text-muted)', fontWeight: 500 }}>
-              {PRESET_MAP[preset.id]?.categoryLabel}
+        {/* Color dot */}
+        <div className="w-2 h-2 rounded-full shrink-0" style={{ background: chart.color }} />
+
+        {/* Text */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1">
+            <span className={[
+              'text-[11.5px] font-semibold truncate',
+              isActive ? 'text-accent' : 'text-text-secondary group-hover:text-text-primary',
+            ].join(' ')}>
+              {chart.label}
             </span>
-          )}
-          <div style={{ fontSize: '0.63rem', color: 'var(--text-muted)', marginTop: '1px', lineHeight: 1.2 }}>
-            {preset.desc}
+            {isActive && <Check size={10} strokeWidth={3} className="text-accent shrink-0" />}
           </div>
+          <p className="text-[9.5px] text-text-quaternary truncate leading-tight">{chart.desc}</p>
         </div>
+
+        {/* Star */}
         <button
-          onClick={(e) => { e.stopPropagation(); toggleFav(preset.id); }}
-          style={{
-            background: 'none', border: 'none', cursor: 'pointer', padding: '2px',
-            color: isFav ? '#f59e0b' : 'var(--text-muted)', opacity: isFav ? 1 : 0.3,
-            transition: 'all 0.15s', display: 'flex', flexShrink: 0,
-          }}
-          title={isFav ? 'Remove from favorites' : 'Add to favorites'}
+          onClick={(e) => toggleFav(e, chart.id)}
+          className={[
+            'p-0.5 rounded transition-opacity',
+            isFav ? 'opacity-100' : 'opacity-0 group-hover:opacity-50 hover:!opacity-100',
+          ].join(' ')}
         >
-          <Star size={11} fill={isFav ? '#f59e0b' : 'none'} />
+          <Star size={10} fill={isFav ? '#f59e0b' : 'none'} stroke={isFav ? '#f59e0b' : 'currentColor'}
+            className={isFav ? 'text-amber-400' : 'text-text-quaternary'} />
         </button>
       </button>
     );
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-      <Input
-        icon={<Search size={13} />}
-        placeholder="Search chart types..."
-        value={search}
-        onChange={e => setSearch(e.target.value)}
-        className="h-8 text-[12px]"
-      />
+    <div className="flex flex-col gap-2">
+      {/* Search */}
+      <div className="relative">
+        <Search size={11} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-quaternary pointer-events-none" />
+        <input
+          className="w-full pl-7 pr-3 py-2 rounded-lg border border-white/[0.06] bg-white/[0.03] text-[11px] text-text-primary placeholder-text-quaternary outline-none focus:border-accent/40 transition-all"
+          placeholder="Search chart types…"
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
+      </div>
 
-      {/* Favorites section */}
-      {favorites.length > 0 && !search && (
+      {/* Favorites */}
+      {favItems.length > 0 && !search && (
         <div>
-          <div style={{
-            fontSize: '0.6rem', fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase',
-            letterSpacing: '0.06em', padding: '2px 4px', display: 'flex', alignItems: 'center', gap: '4px',
-          }}>
-            <Star size={9} fill="#f59e0b" /> Favorites
+          <div className="flex items-center gap-1.5 px-1 mb-1">
+            <Star size={9} fill="#f59e0b" className="text-amber-400" />
+            <span className="text-[9px] font-black text-amber-400/80 uppercase tracking-widest">Pinned</span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
-            {favorites.map(fId => PRESET_MAP[fId] && renderPresetButton(PRESET_MAP[fId], true))}
-          </div>
+          <div className="flex flex-col gap-0.5">{favItems.map(renderItem)}</div>
+          <div className="h-px bg-white/5 my-2" />
         </div>
       )}
 
-      {/* Recent section */}
-      {recentIds.length > 0 && !search && (
-        <div>
-          <div style={{
-            fontSize: '0.6rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase',
-            letterSpacing: '0.06em', padding: '2px 4px', display: 'flex', alignItems: 'center', gap: '4px',
-          }}>
-            <Clock size={9} /> Recent
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', padding: '2px 0' }}>
-            {recentIds.slice(0, 5).map(rId => {
-              const p = PRESET_MAP[rId];
-              if (!p) return null;
-              const active = isActive(p);
-              return (
-                <button
-                  key={rId}
-                  onClick={() => handleSelect(p)}
-                  style={{
-                    padding: '3px 8px', borderRadius: 'var(--radius-full)', fontSize: '0.62rem',
-                    fontWeight: 600, border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
-                    background: active ? 'var(--accent)' : 'var(--bg-tertiary)',
-                    color: active ? 'white' : 'var(--text-secondary)',
-                    cursor: 'pointer', transition: 'all 0.12s', fontFamily: 'var(--font-sans)',
-                  }}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* Categories */}
+      <div className="flex flex-col gap-0.5 max-h-[360px] overflow-y-auto custom-scrollbar">
+        {filteredGroups.map(group => {
+          const CatIcon = CAT_ICON_MAP[group.icon] || BarChart3;
+          const isOpen = search || openCats.includes(group.id);
+          const hasActive = group.items.some(c => c.chart_type === activeType);
 
-      {/* Category list */}
-      <div style={{
-        display: 'flex', flexDirection: 'column', gap: '1px',
-        maxHeight: '350px', overflowY: 'auto',
-      }}>
-        {filtered.map(cat => {
-          const Icon = ICON_MAP[cat.icon] || BarChart3;
-          const isExpanded = expandedCat === cat.id || search;
-          const catHasActive = cat.presets.some(p => isActive(p));
           return (
-            <div key={cat.id}>
+            <div key={group.id}>
               <button
-                onClick={() => toggleCat(cat.id)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '6px', width: '100%',
-                  padding: '5px 6px', border: 'none', cursor: 'pointer',
-                  borderRadius: 'var(--radius-sm)', fontSize: '0.7rem', fontWeight: 700,
-                  background: catHasActive ? 'rgba(99,102,241,0.05)' : 'transparent',
-                  color: catHasActive ? 'var(--accent)' : 'var(--text-secondary)',
-                  textTransform: 'uppercase', letterSpacing: '0.03em',
-                  fontFamily: 'var(--font-heading)', transition: 'all 0.12s',
-                }}
+                onClick={() => !search && toggleCat(group.id)}
+                className={[
+                  'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg transition-all text-left',
+                  hasActive ? 'text-accent' : 'text-text-quaternary hover:text-text-secondary',
+                  !search && 'hover:bg-white/[0.03]',
+                ].join(' ')}
               >
-                {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                <Icon size={12} />
-                {cat.label}
-                <span style={{
-                  marginLeft: 'auto', fontSize: '0.6rem', background: 'var(--bg-tertiary)',
-                  padding: '1px 5px', borderRadius: '6px', color: 'var(--text-muted)', fontWeight: 500,
-                }}>
-                  {cat.presets.length}
-                </span>
+                <CatIcon size={10} className="shrink-0" />
+                <span className="flex-1 text-[9.5px] font-black uppercase tracking-[0.13em]">{group.label}</span>
+                <span className="text-[9px] opacity-40 font-medium">{group.items.length}</span>
+                {!search && (
+                  <ChevronRight size={10} className={['transition-transform duration-200', isOpen && 'rotate-90'].join(' ')} />
+                )}
               </button>
 
-              {isExpanded && (
-                <div style={{ paddingLeft: '8px', display: 'flex', flexDirection: 'column', gap: '1px' }}>
-                  {cat.presets.map(p => renderPresetButton(p))}
+              <div className={['overflow-hidden transition-all duration-250', isOpen ? 'max-h-[999px]' : 'max-h-0'].join(' ')}>
+                <div className="flex flex-col gap-0.5 pb-1">
+                  {group.items.map(renderItem)}
                 </div>
-              )}
+              </div>
             </div>
           );
         })}
+
+        {filteredGroups.length === 0 && (
+          <p className="text-[11px] text-text-quaternary text-center py-6">No charts match "{search}"</p>
+        )}
       </div>
     </div>
   );

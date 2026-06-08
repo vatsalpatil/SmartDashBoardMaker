@@ -115,6 +115,17 @@ const FIELD_SCHEMA = {
     x: { label: "Rows + Columns", multi: true, types: ["dimension", "metric"] },
     y: { label: "Cell Value", multi: true, types: ["dimension", "metric"] },
   },
+  rose: {
+    x: { label: "Category (Petal)", multi: true, types: ["dimension", "metric"] },
+    y: { label: "Value (Petal Size)", multi: true, types: ["dimension", "metric"] },
+  },
+  candlestick: {
+    x: { label: "Date / Period", multi: false, types: ["dimension", "date"] },
+  },
+  world_map: {
+    x: { label: "Country (ISO-2 or Name)", multi: false, types: ["dimension"] },
+    y: { label: "Value (Choropleth)", multi: false, types: ["metric"] },
+  },
 };
 
 const getSchema = (chartType) => FIELD_SCHEMA[chartType] || FIELD_SCHEMA["bar"];
@@ -274,6 +285,38 @@ export default function FieldWells({
           onChange={(e) => update({ title: e.target.value })}
         />
       </div>
+
+      {/* Contextual hints for special chart types */}
+      {chartType === 'candlestick' && (
+        <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-amber/20 bg-amber/5 text-[10px] text-amber/90">
+          <Info size={12} className="shrink-0 mt-0.5" />
+          <span>Set the <b>Date</b> field above, then map <b>Open / High / Low / Close</b> in the Settings panel.</span>
+        </div>
+      )}
+      {chartType === 'pivot_table' && (
+        <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-accent/20 bg-accent/5 text-[10px] text-accent/90">
+          <Info size={12} className="shrink-0 mt-0.5" />
+          <span>Add at least <b>2 dimension fields</b> to X — the first becomes rows, the second becomes columns.</span>
+        </div>
+      )}
+      {chartType === 'world_map' && (
+        <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-emerald/20 bg-emerald/5 text-[10px] text-emerald/90">
+          <Info size={12} className="shrink-0 mt-0.5" />
+          <span>The X field must contain <b>country names or ISO-2 codes</b> (e.g. "United States" or "US").</span>
+        </div>
+      )}
+      {chartType === 'kpi' && (
+        <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-rose/20 bg-rose/5 text-[10px] text-rose/90">
+          <Info size={12} className="shrink-0 mt-0.5" />
+          <span>KPI shows a <b>single aggregated number</b>. Add one metric field and pick its aggregation below.</span>
+        </div>
+      )}
+      {chartType === 'nested_donut' && (
+        <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-purple-500/20 bg-purple-500/5 text-[10px] text-purple-400/90">
+          <Info size={12} className="shrink-0 mt-0.5" />
+          <span>Each <b>Y metric</b> becomes one concentric ring. Add multiple metrics to see nested rings.</span>
+        </div>
+      )}
 
       {/* X Field Well */}
       {schema.x && (

@@ -162,6 +162,24 @@ function BarSettings({ config, update }) {
       </Section>
       <Section title="Bar Style">
         <Slider
+          label="Bar Thickness"
+          value={config.bar_max_width ?? 60}
+          min={4}
+          max={200}
+          step={2}
+          suffix="px"
+          onChange={(v) => update({ bar_max_width: v })}
+        />
+        <Slider
+          label="Category Gap"
+          value={config.bar_category_gap ?? 20}
+          min={0}
+          max={80}
+          step={2}
+          suffix="%"
+          onChange={(v) => update({ bar_category_gap: v })}
+        />
+        <Slider
           label="Corner Radius"
           value={barRadius}
           min={0}
@@ -843,24 +861,144 @@ function WorldMapSettings({ config, update }) {
 }
 
 /* ── Candlestick Settings ── */
+
+// Heuristic: match column names to OHLC roles
+function autoDetectOHLC(colNames) {
+  // Priority-ordered pattern lists for each role
+  const PATTERNS = {
+    open:  [/^open$/i, /^o$/i, /open_?price/i, /price_?open/i, /^op$/i, /open/i],
+    high:  [/^high$/i, /^h$/i, /high_?price/i, /price_?high/i, /^hi$/i, /high/i],
+    low:   [/^low$/i,  /^l$/i, /low_?price/i,  /price_?low/i,  /^lo$/i, /low/i],
+    close: [/^close$/i, /^c$/i, /^cls$/i, /close_?price/i, /price_?close/i, /closing/i, /close/i],
+  };
+
+  const findBest = (patterns) => {
+    for (const pat of patterns) {
+      const match = colNames.find(n => pat.test(n));
+      if (match) return match;
+    }
+    return "";
+  };
+
+  const open  = findBest(PATTERNS.open);
+  const high  = findBest(PATTERNS.high);
+  const low   = findBest(PATTERNS.low);
+  // avoid re-using the same column for close if it already matched open
+  const close = findBest(PATTERNS.close.map(p => p)) !== open
+    ? findBest(PATTERNS.close)
+    : colNames.find(n => /close/i.test(n) && n !== open) || findBest(PATTERNS.close);
+
+  return { open, high, low, close };
+}
+
 function CandlestickSettings({ config, update, columns }) {
   const colNames = (columns || []).map(c => c.name);
-  const yFields = config.y_fields || [];
-  
-  const openField = config.candle_open || yFields[0] || "";
-  const highField = config.candle_high || yFields[1] || "";
-  const lowField = config.candle_low || yFields[2] || "";
-  const closeField = config.candle_close || yFields[3] || "";
+  const isAuto = config.candle_auto !== false; // default to auto
+
+  // Compute detected fields once
+  const detected = autoDetectOHLC(colNames);
+
+  // Resolved values: auto uses detected, manual uses explicit config
+  const openField  = isAuto ? (detected.open  || "") : (config.candle_open  || "");
+  const highField  = isAuto ? (detected.high  || "") : (config.candle_high  || "");
+  const lowField   = isAuto ? (detected.low   || "") : (config.candle_low   || "");
+  const closeField = isAuto ? (detected.close || "") : (config.candle_close || "");
+
+  const applyAuto = () => {
+    update({
+      candle_auto:  true,
+      candle_open:  detected.open,
+      candle_high:  detected.high,
+      candle_low:   detected.low,
+      candle_close: detected.close,
+    });
+  };
+
+  const switchToManual = () => {
+    update({
+      candle_auto:  false,
+      candle_open:  openField,
+      candle_high:  highField,
+      candle_low:   lowField,
+      candle_close: closeField,
+    });
+  };
+
+  const allDetected = detected.open && detected.high && detected.low && detected.close;
 
   return (
     <>
-      <Section title="Field Mapping">
-        <div className="grid grid-cols-2 gap-2">
-          <FieldSelect label="Open" value={openField} options={colNames} onChange={v => update({ candle_open: v })} />
-          <FieldSelect label="High" value={highField} options={colNames} onChange={v => update({ candle_high: v })} />
-          <FieldSelect label="Low" value={lowField} options={colNames} onChange={v => update({ candle_low: v })} />
-          <FieldSelect label="Close" value={closeField} options={colNames} onChange={v => update({ candle_close: v })} />
+      <Section title="OHLC Field Mapping">
+        {/* Mode toggle */}
+        <div className="flex items-center gap-1.5 p-1 rounded-xl mb-3" style={{ background: 'var(--color-bg-raised)' }}>
+          <button
+            onClick={applyAuto}
+            className={[
+              'flex-1 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all',
+              isAuto
+                ? 'bg-accent text-white shadow-sm'
+                : 'text-text-quaternary hover:text-text-secondary',
+            ].join(' ')}
+          >
+            Auto Detect
+          </button>
+          <button
+            onClick={switchToManual}
+            className={[
+              'flex-1 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all',
+              !isAuto
+                ? 'bg-accent text-white shadow-sm'
+                : 'text-text-quaternary hover:text-text-secondary',
+            ].join(' ')}
+          >
+            Manual
+          </button>
         </div>
+
+        {/* Auto mode: show detected fields (read-only badges) */}
+        {isAuto && (
+          <div className="space-y-2 mb-1">
+            {allDetected ? (
+              <div className="grid grid-cols-2 gap-2">
+                {[['Open', openField], ['High', highField], ['Low', lowField], ['Close', closeField]].map(([lbl, val]) => (
+                  <div key={lbl} className="flex flex-col gap-0.5">
+                    <span className="text-[9px] font-black text-text-quaternary uppercase tracking-widest">{lbl}</span>
+                    <div className="px-2.5 py-1.5 rounded-lg border border-emerald/20 bg-emerald/5 text-[11px] font-semibold text-emerald truncate">
+                      {val || <span className="text-text-quaternary italic">not found</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 px-3 py-2.5 rounded-xl border border-amber/20 bg-amber/5 text-[10px] text-amber/90">
+                <div className="flex items-start gap-2">
+                  <span>⚠</span>
+                  <span>
+                    Could not auto-detect all OHLC columns.{' '}
+                    {[detected.open && `open→${detected.open}`, detected.high && `high→${detected.high}`, detected.low && `low→${detected.low}`, detected.close && `close→${detected.close}`].filter(Boolean).join(', ') || 'None detected'}.
+                    Switch to <b>Manual</b> to assign them.
+                  </span>
+                </div>
+                <div className="text-[9px] text-amber/60">
+                  Available columns: {colNames.join(', ') || '—'}
+                </div>
+              </div>
+            )}
+            <p className="text-[9px] text-text-quaternary text-center">
+              Looks for columns named open / high / low / close
+            </p>
+          </div>
+        )}
+
+        {/* Manual mode: dropdown selectors */}
+        {!isAuto && (
+          <div className="grid grid-cols-2 gap-2">
+            <FieldSelect label="Open"  value={openField}  options={colNames} onChange={v => update({ candle_open:  v })} />
+            <FieldSelect label="High"  value={highField}  options={colNames} onChange={v => update({ candle_high:  v })} />
+            <FieldSelect label="Low"   value={lowField}   options={colNames} onChange={v => update({ candle_low:   v })} />
+            <FieldSelect label="Close" value={closeField} options={colNames} onChange={v => update({ candle_close: v })} />
+          </div>
+        )}
       </Section>
       <Section title="Candle Style">
         <div className="grid grid-cols-2 gap-2 mt-1">
@@ -1304,7 +1442,7 @@ export default function ChartSpecificSettings({ config, onConfigChange, columns 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <div className="flex-1 overflow-y-auto custom-scrollbar space-y-3 pb-4">
-        {SpecificPanel && <SpecificPanel config={config} update={update} />}
+        {SpecificPanel && <SpecificPanel config={config} update={update} columns={columns} />}
         <StyleSettings config={config} update={update} />
         {hasAxes && <AxesSettings config={config} update={update} />}
         <InteractionsSettings config={config} update={update} />

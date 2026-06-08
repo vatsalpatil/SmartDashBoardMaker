@@ -21,6 +21,7 @@ import {
   deleteDashboard,
   updateDashboard,
   listVisualizations,
+  listDatasets,
 } from "../lib/api";
 import ThemePanel from "../components/layout/ThemePanel";
 import DashboardGrid from "../components/dashboard/DashboardGrid";
@@ -212,6 +213,8 @@ export default function DashboardPage() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [availableVizs, setAvailableVizs] = useState([]);
+  const [datasetMap, setDatasetMap] = useState({});
+  const [widgetSearch, setWidgetSearch] = useState("");
   const [creating, setCreating] = useState(false);
 
   // Present mode
@@ -236,8 +239,13 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadDashboards();
-    listVisualizations()
-      .then((d) => setAvailableVizs(d.visualizations || []))
+    Promise.all([listVisualizations(), listDatasets()])
+      .then(([vizData, dsData]) => {
+        setAvailableVizs(vizData.visualizations || []);
+        const map = {};
+        (dsData.datasets || []).forEach(d => { map[d.id] = d.name; });
+        setDatasetMap(map);
+      })
       .catch(console.error);
   }, []);
 
@@ -778,8 +786,8 @@ export default function DashboardPage() {
           {/* Add Widget Modal */}
           <Modal
             open={showAddWidget}
-            onClose={() => setShowAddWidget(false)}
-            title="Add Visualization"
+            onClose={() => { setShowAddWidget(false); setWidgetSearch(""); }}
+            title="Add Visualization to Dashboard"
           >
             {availableVizs.length === 0 ? (
               <EmptyState
@@ -790,26 +798,57 @@ export default function DashboardPage() {
                 actionLabel="Create Visualization"
               />
             ) : (
-              <div className="flex flex-col gap-1.5 h-[400px] overflow-y-auto custom-scrollbar pr-1">
-                {availableVizs.map((v) => (
-                  <div
-                    key={v.id}
-                    className="flex items-center justify-between px-3.5 py-3 rounded-lg bg-bg-base border border-border-muted cursor-pointer hover:border-accent/30 hover:bg-bg-muted transition-all group"
-                    onClick={() => handleAddWidget(v.id)}
-                  >
-                    <div>
-                      <div className="font-medium text-[13px] text-text-primary group-hover:text-accent transition-colors">
-                        {v.name}
+              <div className="flex flex-col gap-3">
+                {/* Search */}
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Search visualizations…"
+                    value={widgetSearch}
+                    onChange={e => setWidgetSearch(e.target.value)}
+                    className="w-full pl-4 pr-4 py-2.5 bg-bg-base border border-border-default rounded-xl text-[13px] text-text-primary placeholder-text-quaternary outline-none focus:border-accent transition-all"
+                    autoFocus
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5 max-h-[360px] overflow-y-auto custom-scrollbar pr-1">
+                  {availableVizs
+                    .filter(v => v.name.toLowerCase().includes(widgetSearch.toLowerCase()))
+                    .map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center justify-between px-3.5 py-3 rounded-xl bg-bg-base border border-border-muted cursor-pointer hover:border-accent/40 hover:bg-bg-muted transition-all group"
+                      onClick={() => handleAddWidget(v.id)}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-accent-muted flex items-center justify-center shrink-0">
+                          <Edit3 size={14} className="text-accent" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[13px] text-text-primary group-hover:text-accent transition-colors truncate">
+                            {v.name}
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <Badge variant="muted" className="text-[10px] uppercase">
+                              {v.chart_type?.replace(/_/g, ' ')}
+                            </Badge>
+                            {v.dataset_id && (
+                              <span className="text-[10px] text-text-quaternary truncate max-w-[120px]">
+                                {datasetMap[v.dataset_id] || ''}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <Badge variant="muted" className="mt-1">
-                        {v.chart_type}
-                      </Badge>
+                      <div className="w-7 h-7 rounded-lg bg-accent-muted flex items-center justify-center text-accent opacity-0 group-hover:opacity-100 transition-all shrink-0 ml-2">
+                        <Plus size={14} />
+                      </div>
                     </div>
-                    <div className="w-6 h-6 rounded-md bg-accent-muted flex items-center justify-center text-accent opacity-0 group-hover:opacity-100 transition-all">
-                      <Plus size={14} />
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                  {availableVizs.filter(v => v.name.toLowerCase().includes(widgetSearch.toLowerCase())).length === 0 && (
+                    <p className="text-center text-[12px] text-text-quaternary py-8">No visualizations match your search.</p>
+                  )}
+                </div>
               </div>
             )}
           </Modal>

@@ -1,40 +1,50 @@
 /**
- * Chart Catalog — Flat, one entry per unique chart type.
- * All visual variations are controlled through Settings, not separate types.
+ * Chart Catalog — one entry per unique chart type.
+ * Visual variations (stacking, orientation, etc.) are controlled in Settings.
  */
 
+export const CHART_CATEGORIES = [
+  { id: 'comparison', label: 'Comparison',      icon: 'BarChart3'   },
+  { id: 'trend',      label: 'Trend & Time',    icon: 'TrendingUp'  },
+  { id: 'composition',label: 'Composition',     icon: 'PieChart'    },
+  { id: 'distribution',label:'Distribution',    icon: 'Activity'    },
+  { id: 'financial',  label: 'Financial',        icon: 'LineChart'   },
+  { id: 'geo',        label: 'Geographic',       icon: 'Globe'       },
+  { id: 'table',      label: 'Tables & KPIs',    icon: 'Table2'      },
+];
+
 export const CHART_CATALOG = [
+  // ── Comparison ──────────────────────────────────────────────────────────
   {
     id: 'bar',
     label: 'Bar Chart',
     icon: 'BarChart3',
     color: '#6366f1',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'comparison',
     desc: 'Compare values across categories',
-    bestFor: 'Category comparisons, rankings — supports vertical, horizontal, stacked & 100%',
+    bestFor: 'Rankings & category comparisons. Supports vertical, horizontal, stacked & 100%.',
     chart_type: 'bar',
   },
   {
     id: 'composed',
-    label: 'Smart Combine',
+    label: 'Combo Chart',
     icon: 'Layers',
     color: '#0ea5e9',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Combine Line, Bar, and Area charts',
-    bestFor: 'Comparing metrics with different scales or types',
+    category: 'comparison',
+    desc: 'Mix bar, line, and area in one chart',
+    bestFor: 'Comparing metrics with different scales or types on the same axis.',
     chart_type: 'composed',
   },
+
+  // ── Trend & Time ────────────────────────────────────────────────────────
   {
     id: 'line',
     label: 'Line Chart',
     icon: 'LineChart',
     color: '#8b5cf6',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'trend',
     desc: 'Show trends over a continuous axis',
-    bestFor: 'Time series, trends — supports smooth, step, dotted & shaded fill',
+    bestFor: 'Time series & trends. Supports smooth, step, dotted & multi-series.',
     chart_type: 'line',
   },
   {
@@ -42,88 +52,129 @@ export const CHART_CATALOG = [
     label: 'Area Chart',
     icon: 'TrendingUp',
     color: '#06b6d4',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'trend',
     desc: 'Line with filled area — emphasise magnitude',
-    bestFor: 'Volume over time — supports stacked & 100% normalized',
+    bestFor: 'Volume over time. Supports stacked & 100% normalised.',
     chart_type: 'area',
   },
+
+  // ── Composition ─────────────────────────────────────────────────────────
   {
     id: 'pie',
-    label: 'Pie / Donut',
+    label: 'Pie Chart',
     icon: 'PieChart',
     color: '#ec4899',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'composition',
     desc: 'Proportional slices of a whole',
-    bestFor: 'Up to 6–7 categories, part-to-whole — supports hollow center (Donut)',
+    bestFor: 'Part-to-whole ratios with up to 6–7 segments.',
     chart_type: 'pie',
   },
   {
-    id: 'radar',
-    label: 'Radar Chart',
-    icon: 'Activity',
-    color: '#22c55e',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Multi-variable comparison in a spider-web layout',
-    bestFor: 'Performance across multiple dimensions',
-    chart_type: 'radar',
+    id: 'donut',
+    label: 'Donut Chart',
+    icon: 'PieChart',
+    color: '#f43f5e',
+    category: 'composition',
+    desc: 'Pie with a hollow centre for a KPI label',
+    bestFor: 'Part-to-whole with a centred total or label.',
+    chart_type: 'donut',
   },
   {
-    id: 'funnel',
-    label: 'Funnel',
+    id: 'rose',
+    label: 'Rose Chart',
+    icon: 'PieChart',
+    color: '#fb7185',
+    category: 'composition',
+    desc: 'Pie rotated 90° — polar bar style',
+    bestFor: 'Cyclical or directional data, beautiful dashboards.',
+    chart_type: 'rose',
+  },
+  {
+    id: 'nested_donut',
+    label: 'Nested Donut',
     icon: 'Layers',
-    color: '#7c3aed',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Progressive reduction across process stages',
-    bestFor: 'Sales funnel, conversion rates, pipelines',
-    chart_type: 'funnel',
+    color: '#c026d3',
+    category: 'composition',
+    desc: 'Concentric rings — one per metric',
+    bestFor: 'Multiple part-to-whole metrics side by side.',
+    chart_type: 'nested_donut',
   },
   {
     id: 'treemap',
     label: 'Treemap',
     icon: 'Layers',
     color: '#b45309',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'composition',
     desc: 'Hierarchical data as nested rectangles',
-    bestFor: 'Part-to-whole with hierarchy',
+    bestFor: 'Part-to-whole with hierarchy & relative size.',
     chart_type: 'treemap',
   },
+  {
+    id: 'funnel',
+    label: 'Funnel',
+    icon: 'Layers',
+    color: '#7c3aed',
+    category: 'composition',
+    desc: 'Progressive reduction across stages',
+    bestFor: 'Sales funnel, conversion rates & pipelines.',
+    chart_type: 'funnel',
+  },
+
+  // ── Distribution ────────────────────────────────────────────────────────
+  {
+    id: 'radar',
+    label: 'Radar / Spider',
+    icon: 'Activity',
+    color: '#22c55e',
+    category: 'distribution',
+    desc: 'Multi-variable comparison in a web layout',
+    bestFor: 'Performance across multiple dimensions at once.',
+    chart_type: 'radar',
+  },
+  {
+    id: 'radial_bar',
+    label: 'Radial Bar',
+    icon: 'Activity',
+    color: '#14b8a6',
+    category: 'distribution',
+    desc: 'Arcing bars arranged in a circular layout',
+    bestFor: 'Progress or ranking with a circular visual pop.',
+    chart_type: 'radial_bar',
+  },
+
+  // ── Financial ───────────────────────────────────────────────────────────
+  {
+    id: 'candlestick',
+    label: 'Candlestick',
+    icon: 'LineChart',
+    color: '#10b981',
+    category: 'financial',
+    desc: 'Open, high, low, close per period',
+    bestFor: 'Stock price movements & OHLC financial data.',
+    chart_type: 'candlestick',
+  },
+
+  // ── Geographic ──────────────────────────────────────────────────────────
   {
     id: 'world_map',
     label: 'World Map',
     icon: 'Globe',
     color: '#0ea5e9',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Choropleth world map — colour countries by value',
-    bestFor: 'Country-level KPIs, geographic distributions',
+    category: 'geo',
+    desc: 'Choropleth or bubble map by country',
+    bestFor: 'Country-level KPIs & geographic distributions.',
     chart_type: 'world_map',
   },
-  {
-    id: 'candlestick',
-    label: 'Candlestick',
-    icon: 'Activity',
-    color: '#10b981',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Show open, high, low, close values',
-    bestFor: 'Financial data, stock price movements',
-    chart_type: 'candlestick',
-  },
 
+  // ── Tables & KPIs ───────────────────────────────────────────────────────
   {
     id: 'kpi',
     label: 'KPI Card',
     icon: 'Zap',
     color: '#64748b',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Bold single-number for at-a-glance metrics',
-    bestFor: 'Revenue, users, churn, NPS — headline metrics',
+    category: 'table',
+    desc: 'Bold single-number headline metric',
+    bestFor: 'Revenue, users, churn, NPS — at-a-glance KPIs.',
     chart_type: 'kpi',
   },
   {
@@ -131,10 +182,9 @@ export const CHART_CATALOG = [
     label: 'Data Table',
     icon: 'Table2',
     color: '#475569',
-    category: 'all',
-    categoryLabel: 'All Charts',
-    desc: 'Tabular view with sortable columns',
-    bestFor: 'Full detail view, data export',
+    category: 'table',
+    desc: 'Tabular view with totals row',
+    bestFor: 'Full detail view, audit & export-ready data.',
     chart_type: 'table',
     view_mode: 'table',
   },
@@ -143,10 +193,9 @@ export const CHART_CATALOG = [
     label: 'Pivot Table',
     icon: 'Table2',
     color: '#334155',
-    category: 'all',
-    categoryLabel: 'All Charts',
+    category: 'table',
     desc: 'Cross-tabulation matrix',
-    bestFor: 'Multi-dimensional aggregation, cross-analysis',
+    bestFor: 'Multi-dimensional aggregation & cross-analysis.',
     chart_type: 'pivot_table',
     view_mode: 'table',
   },
@@ -155,14 +204,58 @@ export const CHART_CATALOG = [
 /** Map by id for O(1) lookup */
 export const PRESET_MAP = Object.fromEntries(CHART_CATALOG.map((c) => [c.id, c]));
 
+/**
+ * Sanitize a config object when switching to a new chart type.
+ * Clears incompatible settings so the new chart renders correctly.
+ */
+export function sanitizeConfigForType(newType, oldConfig) {
+  const patch = {
+    chart_type: newType,
+    view_mode: newType === 'table' || newType === 'pivot_table' ? 'table' : 'chart',
+  };
+
+  // Types that only make sense with a single Y metric
+  const SINGLE_Y = ['kpi', 'pie', 'donut', 'rose', 'treemap', 'world_map', 'funnel', 'radial_bar'];
+  if (SINGLE_Y.includes(newType)) {
+    const yf = oldConfig.y_fields?.length ? oldConfig.y_fields : (oldConfig.y_field ? [oldConfig.y_field] : []);
+    patch.y_fields = yf.slice(0, 1);
+    patch.y_field  = yf[0] || '';
+  }
+
+  // KPI has no X axis
+  if (newType === 'kpi') {
+    patch.x_fields = [];
+    patch.x_field  = '';
+  }
+
+  // Stacking only valid for bar / area
+  const STACKING_TYPES = ['bar', 'area'];
+  if (!STACKING_TYPES.includes(newType) && oldConfig.stacking && oldConfig.stacking !== 'none') {
+    patch.stacking = 'none';
+  }
+
+  // Candlestick: clear y_fields so the user maps Open/High/Low/Close fresh
+  if (newType === 'candlestick') {
+    patch.y_fields = [];
+    patch.y_field  = '';
+    patch.candle_open  = '';
+    patch.candle_high  = '';
+    patch.candle_low   = '';
+    patch.candle_close = '';
+  }
+
+  // Nested donut: multiple y rings — keep all y, clear stacking
+  if (newType === 'nested_donut') {
+    patch.stacking = 'none';
+  }
+
+  return { ...oldConfig, ...patch };
+}
+
 /** Get the catalog entry for a given chart_type */
 export function getPresetForType(chartType) {
   return CHART_CATALOG.find((c) => c.chart_type === chartType) || CHART_CATALOG[0];
 }
-
-export const CHART_CATEGORIES = [
-  { id: 'all', label: 'All Charts' },
-];
 
 export const COLOR_PALETTES = {
   default: {

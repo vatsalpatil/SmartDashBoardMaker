@@ -27,12 +27,20 @@ export function buildSQL(config, datasetInfo, querySql = null) {
 
   const dimensions = [...new Set(dimsArr)].filter(Boolean);
 
+  // For candlestick, OHLC fields replace y_fields entirely
+  const isCandlestick = config.chart_type === "candlestick";
+  const ohlcFields = isCandlestick
+    ? [config.candle_open, config.candle_high, config.candle_low, config.candle_close].filter(Boolean)
+    : [];
+
   const metricsArr =
-    config.y_fields?.length > 0
-      ? config.y_fields
-      : config.y_field
-        ? [config.y_field]
-        : [];
+    isCandlestick
+      ? ohlcFields
+      : config.y_fields?.length > 0
+        ? config.y_fields
+        : config.y_field
+          ? [config.y_field]
+          : [];
   const metrics = [...new Set(metricsArr)].filter(Boolean);
 
   let isAggregated = false;

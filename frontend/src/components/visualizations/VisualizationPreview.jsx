@@ -69,10 +69,11 @@ export default function VisualizationPreview({ viz, height = '200px' }) {
 
   return (
     <div className="relative w-full rounded-xl overflow-hidden bg-bg-base/20 border border-border-muted/30" style={{ height }}>
-      <ChartPreview 
-        data={data} 
-        config={{ ...viz.config, title: '' }} // Don't show title in preview to save space
+      <ChartPreview
+        data={data}
+        config={{ ...viz.config, title: '' }}
         height="100%"
+        hideHeader
       />
       {/* Subtle overlay to prevent interaction in the grid view */}
       <div className="absolute inset-0 z-10 cursor-pointer" />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, memo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, memo } from "react";
 import { createPortal } from "react-dom";
 import { Responsive, WidthProvider } from "react-grid-layout/legacy";
 import "react-grid-layout/css/styles.css";
@@ -34,7 +34,9 @@ const WidgetWrapper = memo(function WidgetWrapper({
   const [localConfig, setLocalConfig] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const mountedRef = useRef(true);
-  const lastFiltersRef = useRef(serializeFilters(filters));
+  // Stable serialized filters — recomputed only when filters content changes
+  const serializedFilters = useMemo(() => serializeFilters(filters), [filters]);
+  const lastFiltersRef = useRef(serializedFilters);
 
   const handleConfigChange = useCallback(
     async (newConfig) => {
@@ -82,8 +84,7 @@ const WidgetWrapper = memo(function WidgetWrapper({
   useEffect(() => {
     if (!viz || !localConfig) return;
 
-    const newFilterSerial = serializeFilters(filters);
-    lastFiltersRef.current = newFilterSerial;
+    lastFiltersRef.current = serializedFilters;
 
     const fetchWidgetData = async () => {
       setLoading(true);
@@ -93,30 +94,49 @@ const WidgetWrapper = memo(function WidgetWrapper({
           ...localConfig,
           filters: [...(localConfig.filters || []), ...filters],
         };
-        let sql = configWithFilters.custom_sql;
+
+        // Strict detection: only treat as query-based if explicitly flagged
+        // Avoid matching stale custom_sql that coincidentally contains "AS q"
         const isQueryBased =
           localConfig.source_type === "query" ||
-          localConfig.source_query_id ||
-          (!localConfig.source_type &&
-            localConfig.custom_sql?.includes("AS q"));
+          !!localConfig.source_query_id;
+
+        let sql = null;
 
         if (isQueryBased) {
-          let baseQueryText = localConfig.source_query_sql;
-          if (!baseQueryText && localConfig.custom_sql) {
-            const match = localConfig.custom_sql.match(
-              /FROM\s+\((.*?)\)\s+AS\s+q/is,
-            );
-            if (match && match[1]) baseQueryText = match[1].trim();
+          // For query-based vizs, custom_sql is already the complete query.
+          // Calling buildSQL on it causes double-aggregation (SUM of SUMs).
+          // Only apply global filters as a thin WHERE wrapper if needed.
+          const activeFilters = configWithFilters.filters?.filter(
+            (f) => f && f.column && f.value !== undefined && f.value !== ""
+          ) || [];
+
+          if (localConfig.custom_sql) {
+            if (activeFilters.length > 0) {
+              // Build WHERE conditions from global filters only
+              const conditions = activeFilters.map((f) => {
+                const col = `"${f.column}"`;
+                const op = f.operator || f.op || "=";
+                const val = f.value;
+                if (op === "IN") {
+                  const vals = Array.isArray(val)
+                    ? val.map((v) => `'${String(v).replace(/'/g, "''")}'`).join(", ")
+                    : `'${String(val).replace(/'/g, "''")}'`;
+                  return vals ? `${col} IN (${vals})` : null;
+                }
+                if (typeof val === "string") return `${col} ${op} '${val.replace(/'/g, "''")}'`;
+                return `${col} ${op} ${val}`;
+              }).filter(Boolean);
+              sql = `SELECT * FROM (${localConfig.custom_sql.trim().replace(/;$/, "")}) AS _filtered WHERE ${conditions.join(" AND ")}`;
+            } else {
+              sql = localConfig.custom_sql;
+            }
           }
-          if (baseQueryText)
-            sql =
-              buildSQL(configWithFilters, null, baseQueryText) ||
-              localConfig.custom_sql;
         } else {
           const tableName = `dataset_${viz.dataset_id.replace(/-/g, "_")}`;
-          sql =
-            buildSQL(configWithFilters, { table_name: tableName }, null) ||
-            localConfig.custom_sql;
+          const builtSql = buildSQL(configWithFilters, { table_name: tableName }, null);
+          // Only fall back to custom_sql if buildSQL truly produced nothing
+          sql = builtSql || localConfig.custom_sql;
         }
 
         if (sql) {
@@ -129,14 +149,20 @@ const WidgetWrapper = memo(function WidgetWrapper({
           if (mountedRef.current) setData(result.rows || []);
         }
       } catch (err) {
-        if (mountedRef.current) setError(err.message || "Failed to load data");
+        // Extract the most useful error message from axios or plain errors
+        const msg =
+          err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          err?.message ||
+          "Failed to load data";
+        if (mountedRef.current) setError(msg);
       } finally {
         if (mountedRef.current) setLoading(false);
       }
     };
 
     fetchWidgetData();
-  }, [viz, localConfig, serializeFilters(filters), refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viz, localConfig, serializedFilters, refreshSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error && !data.length) {
     return (

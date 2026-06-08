@@ -4,7 +4,7 @@ import { Database, Search, XCircle, Table2, Play } from "lucide-react";
 import SQLEditor from "../components/query/SQLEditor";
 import QueryResults from "../components/query/QueryResults";
 import SavedQueries from "../components/query/SavedQueries";
-import { listDatasets, executeQuery, saveQuery, getDataset } from "../lib/api";
+import { listDatasets, executeQuery, saveQuery, getDataset, getSavedQuery } from "../lib/api";
 import { Card, PageContainer } from "../components/ui";
 import { useToast } from "../components/ui/Toast";
 
@@ -12,13 +12,15 @@ export default function QueryPage() {
   const [searchParams] = useSearchParams();
   const toast = useToast();
   const preselectedDataset = searchParams.get("dataset");
+  const preselectedEditId = searchParams.get("edit");
+  const preselectedSql = searchParams.get("sql");
 
   const [datasets, setDatasets] = useState([]);
   const [selectedDataset, setSelectedDataset] = useState(
     preselectedDataset || "",
   );
   const [datasetInfo, setDatasetInfo] = useState(null);
-  const [sqlText, setSqlText] = useState("");
+  const [sqlText, setSqlText] = useState(preselectedSql ? decodeURIComponent(preselectedSql) : "");
   const [result, setResult] = useState(null);
   const [page, setPage] = useState(1);
   const [executing, setExecuting] = useState(false);
@@ -36,6 +38,24 @@ export default function QueryPage() {
 
   useEffect(() => {
     listDatasets().then((d) => setDatasets(d.datasets || []));
+  }, []);
+
+  // Load query from ?edit= or set dataset from ?sql=&dataset=
+  useEffect(() => {
+    if (preselectedEditId) {
+      getSavedQuery(preselectedEditId)
+        .then((q) => {
+          setSqlText(q.sql_text || "");
+          setSelectedDataset(q.dataset_id || "");
+          setQueryName(q.name || "");
+          setCurrentQueryId(q.id);
+          setActiveTab("editor");
+        })
+        .catch(() => toast.error("Could not load query"));
+    } else if (preselectedSql && preselectedDataset) {
+      setSelectedDataset(preselectedDataset);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -93,6 +113,7 @@ export default function QueryPage() {
         sql: sqlText,
         dataset_id: String(selectedDataset),
         id: currentQueryId,
+        config: JSON.stringify({ source: "sql_editor" }),
       });
       setSavedRefresh((k) => k + 1);
       setQueryName("");

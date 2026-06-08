@@ -14,15 +14,23 @@ _QUERY_CACHE = {}       # Cache: { (sql, dataset_id): {result, timestamp} }
 QUERY_CACHE_TTL = 10.0   # seconds
 
 _duck_lock = threading.Lock()
+_duck_init_lock = threading.Lock()  # Separate lock for connection initialization
 _dataset_locks = defaultdict(threading.Lock)
 
 def get_duckdb():
     global _duck_conn
+    # Double-checked locking to safely initialize the connection once
     if _duck_conn is None:
-        _duck_conn = duckdb.connect(database=':memory:', read_only=False)
-        _duck_conn.execute("INSTALL httpfs; LOAD httpfs;")
-        _duck_conn.execute("PRAGMA memory_limit='2GB'")
-        _duck_conn.execute("SET preserve_insertion_order=false")
+        with _duck_init_lock:
+            if _duck_conn is None:
+                conn = duckdb.connect(database=':memory:', read_only=False)
+                try:
+                    conn.execute("INSTALL httpfs; LOAD httpfs;")
+                except Exception:
+                    pass  # httpfs may already be installed
+                conn.execute("PRAGMA memory_limit='2GB'")
+                conn.execute("SET preserve_insertion_order=false")
+                _duck_conn = conn
     return _duck_conn
 
 def resolve_table_reference(dataset_id: str, skip_refresh: bool = False) -> str:
@@ -125,45 +133,51 @@ def execute_query_duckdb(sql: str, dataset_id: Optional[str] = None, skip_refres
             print(f"Pre-resolve failed: {e}")
 
     try:
-        # Paging logic handled at SQL level if possible, but here we just run it
+        # IMPORTANT: Hold _duck_lock for the ENTIRE execute + fetch cycle.
+        # DuckDB's Python connection is not thread-safe — releasing the lock
+        # between execute() and fetchmany() lets another thread corrupt the cursor.
         with _duck_lock:
             res = con.execute(sql)
-        cols = [d[0] for d in res.description]
-        rows = []
-        # Limit total result size to prevent memory issues for large unpaged SELECT *
-        for r in res.fetchmany(10000): 
-            rows.append(dict(zip(cols, r)))
-            
+            cols = [d[0] for d in res.description]
+            rows = []
+            # Limit total result size to prevent OOM on large un-paged SELECT *
+            for r in res.fetchmany(10000):
+                rows.append(dict(zip(cols, r)))
+
         final_result = {"columns": cols, "rows": rows}
-        
+
         # Store in cache
         _QUERY_CACHE[cache_key] = {
             'result': final_result,
             'timestamp': time.time()
         }
-        
+
         return final_result
     except Exception as e:
         error_msg = str(e)
         # Attempt to auto-resolve missing tables if referenced by name/ID
-        if "Table with name" in error_msg:
+        if "Table with name" in error_msg or "does not exist" in error_msg:
             match = re.search(r"Table with name ([a-zA-Z0-9_\-]+) does not exist", error_msg)
             if match:
                 ref = match.group(1)
-                # If ref looks like a dataset ID, try resolving it
                 potential_id = ref.replace('dataset_', '').replace('_', '-')
                 with get_db() as db:
-                    ds = db.execute("SELECT id FROM datasets WHERE id = ? OR name = ?", (potential_id, ref)).fetchone()
+                    ds = db.execute(
+                        "SELECT id FROM datasets WHERE id = ? OR name = ?",
+                        (potential_id, ref)
+                    ).fetchone()
                     if ds:
                         resolve_table_reference(ds[0])
-                        # Try executing one more time
+                        # Retry — hold lock for full execute+fetch
                         try:
-                            res = con.execute(sql)
-                            cols = [d[0] for d in res.description]
-                            rows = [dict(zip(cols, r)) for r in res.fetchmany(10000)]
+                            with _duck_lock:
+                                res = con.execute(sql)
+                                cols = [d[0] for d in res.description]
+                                rows = [dict(zip(cols, r)) for r in res.fetchmany(10000)]
                             return {"columns": cols, "rows": rows}
-                        except: pass
-        
+                        except Exception:
+                            pass
+
         raise Exception(error_msg)
 
 def export_query_to_csv(sql: str, dataset_id: Optional[str] = None) -> str:
@@ -180,10 +194,10 @@ def export_query_to_csv(sql: str, dataset_id: Optional[str] = None) -> str:
     try:
         # Clean the SQL
         clean_sql = sql.strip().rstrip(';')
-        # DuckDB native export
-        # Use double single quotes for path escaping in DuckDB
+        # DuckDB native export — hold lock for full operation
         esc_path = tmp_path.replace("'", "''")
-        con.execute(f"COPY ({clean_sql}) TO '{esc_path}' (HEADER, DELIMITER ',')")
+        with _duck_lock:
+            con.execute(f"COPY ({clean_sql}) TO '{esc_path}' (HEADER, DELIMITER ',')")
         return tmp_path
     except Exception as e:
         if os.path.exists(tmp_path):

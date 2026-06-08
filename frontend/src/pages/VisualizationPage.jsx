@@ -2,16 +2,22 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   BarChart3, Code2, Save, AlertCircle, Database, CheckCircle2,
-  Activity, PenLine, ArrowLeft, RefreshCw, X, Loader2, ChevronLeft, ChevronRight,
+  Activity, PenLine, ArrowLeft, RefreshCw, X, Loader2,
+  LayoutDashboard, Plus, Minimize2,
 } from 'lucide-react';
 
-import { getDataset, executeQuery, updateVisualization, getVisualization, listDatasets, listSavedQueries, createVisualization, getSavedQuery } from '../lib/api';
+import {
+  getDataset, executeQuery, updateVisualization, getVisualization,
+  listDatasets, listSavedQueries, createVisualization, getSavedQuery,
+  listDashboards, updateDashboard,
+} from '../lib/api';
 import { buildSQL } from '../lib/sqlBuilder';
 import ChartBuilder from '../components/visualizations/ChartBuilder';
 import ChartPreview from '../components/visualizations/ChartPreview';
 import ChartTypeGallery from '../components/visualizations/ChartTypeGallery';
 import SearchableSelect from '../components/ui/SearchableSelect';
 import { useToast } from '../components/ui/Toast';
+import { Modal } from '../components/ui';
 
 export default function VisualizationPage() {
   const [searchParams] = useSearchParams();
@@ -20,14 +26,25 @@ export default function VisualizationPage() {
 
   const [datasets, setDatasets] = useState([]);
   const [savedQueries, setSavedQueries] = useState([]);
+  const [sourcesLoading, setSourcesLoading] = useState(true);
 
   useEffect(() => {
+    // Serve from session cache immediately, then revalidate in background
+    try {
+      const cached = sessionStorage.getItem('viz_sources');
+      if (cached) {
+        const { ds, sq } = JSON.parse(cached);
+        setDatasets(ds); setSavedQueries(sq); setSourcesLoading(false);
+      }
+    } catch {}
+
     Promise.all([listDatasets(), listSavedQueries()])
       .then(([ds, sq]) => {
-        setDatasets(ds.datasets || []);
-        setSavedQueries(sq.queries || []);
+        const d = ds.datasets || [], s = sq.queries || [];
+        setDatasets(d); setSavedQueries(s); setSourcesLoading(false);
+        try { sessionStorage.setItem('viz_sources', JSON.stringify({ ds: d, sq: s })); } catch {}
       })
-      .catch(err => console.error("Failed to load sources:", err));
+      .catch(err => { console.error("Failed to load sources:", err); setSourcesLoading(false); });
   }, []);
 
   const sourceParam = searchParams.get('source');
@@ -66,10 +83,23 @@ export default function VisualizationPage() {
   const [generatedSQL, setGeneratedSQL] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Escape key exits fullscreen
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setIsFullscreen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isFullscreen]);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  // Add-to-dashboard state
+  const [showAddToDash, setShowAddToDash] = useState(false);
+  const [dashboards, setDashboards] = useState([]);
+  const [addingToDash, setAddingToDash] = useState(false);
+
   // Panel Expand/Collapse State
-  const [galleryExpanded, setGalleryExpanded] = useState(false);
+  const [galleryExpanded, setGalleryExpanded] = useState(true);
   const [settingsW, setSettingsW] = useState(320);
   const containerRef = useRef(null);
 
@@ -98,7 +128,7 @@ export default function VisualizationPage() {
       loadVisualization(vizIdParam);
     } else if (sourceParam) {
       setSelectedSource(sourceParam);
-      initializeSource(sourceParam);
+      initializeSource(sourceParam, true);
     }
   }, [vizIdParam, sourceParam]);
 
@@ -135,17 +165,43 @@ export default function VisualizationPage() {
       }
       setConfig(loadedConfig);
       
-      await initializeSource(st);
+      await initializeSource(st, true);
     } catch (err) {
       toast.error('Failed to load visualization');
       navigate('/visualizations');
     }
   };
 
-  const initializeSource = async (src) => {
+  const initializeSource = async (src, skipReset = false) => {
     try {
       setLoading(true);
       setError(null);
+
+      if (!skipReset) {
+        // Reset all chart config and state when switching data source
+        setConfig({
+          title: '',
+          chart_type: 'bar',
+          view_mode: 'chart',
+          x_fields: [],
+          x_field: '',
+          y_fields: [],
+          y_field: '',
+          field_aggregations: {},
+          filters: [],
+          limit: 500,
+          show_legend: true,
+          show_labels: false,
+          x_axis_filters: [],
+        });
+        setQueryData([]);
+        setUniqueValues({});
+        setVizName('');
+        setEditVizId(null);
+        setGeneratedSQL('');
+        setError(null);
+      }
+
       if (src.startsWith('dataset_')) {
         const id = src.replace('dataset_', '');
         const info = await getDataset(id);
@@ -275,8 +331,13 @@ export default function VisualizationPage() {
         toast.success('Visualization updated!');
       } else {
         const res = await createVisualization(payload);
-        if (res?.id) setEditVizId(res.id);
-        toast.success('Visualization saved to library!');
+        if (res?.id) {
+          setEditVizId(res.id);
+          // After first-time save, prompt to add to a dashboard
+          const dashData = await listDashboards();
+          setDashboards(dashData.dashboards || []);
+          setShowAddToDash(true);
+        }
         setSavedSuccess(true);
         setTimeout(() => setSavedSuccess(false), 3000);
       }
@@ -284,6 +345,25 @@ export default function VisualizationPage() {
       toast.error(`Failed to save: ${err.response?.data?.detail || err.message}`);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleAddToDashboard = async (dashId) => {
+    if (!editVizId) return;
+    setAddingToDash(true);
+    try {
+      const dash = dashboards.find(d => d.id === dashId);
+      const newWidgets = [
+        ...(dash.widgets || []),
+        { id: crypto.randomUUID(), viz_id: editVizId, tabId: dash.tabs?.[0]?.id || 'default', layout: {} },
+      ];
+      await updateDashboard(dashId, { widgets: newWidgets });
+      toast.success(`Added to "${dash.name}"!`);
+      setShowAddToDash(false);
+    } catch {
+      toast.error('Failed to add to dashboard');
+    } finally {
+      setAddingToDash(false);
     }
   };
 
@@ -378,6 +458,7 @@ export default function VisualizationPage() {
         <SearchableSelect
           options={sourceOptions}
           value={selectedSource}
+          loading={sourcesLoading}
           onChange={(val) => {
             setSelectedSource(val);
             if (val) initializeSource(val);
@@ -387,13 +468,27 @@ export default function VisualizationPage() {
         />
 
         {/* Tools */}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: '12px' }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' }}>
           <button
             className={`qb-btn qb-btn--ghost ${showSQL ? 'text-accent border-accent/20 bg-accent-muted' : ''}`}
             onClick={() => setShowSQL(!showSQL)}
           >
             <Code2 size={13} /> {showSQL ? 'Hide SQL' : 'Show SQL'}
           </button>
+
+          {editVizId && (
+            <button
+              className="qb-btn qb-btn--ghost"
+              onClick={async () => {
+                const dashData = await listDashboards();
+                setDashboards(dashData.dashboards || []);
+                setShowAddToDash(true);
+              }}
+              title="Add to Dashboard"
+            >
+              <LayoutDashboard size={13} /> Add to Dashboard
+            </button>
+          )}
 
           <button
             className="qb-btn qb-btn--run"
@@ -421,7 +516,7 @@ export default function VisualizationPage() {
           <div
             className="h-full border-r border-border-muted overflow-hidden flex flex-col shrink-0 transition-all duration-300 ease-in-out z-20 shadow-xl relative"
             style={{ 
-              width: galleryExpanded ? 280 : 96, 
+              width: galleryExpanded ? 260 : 60,
               background: 'var(--color-bg-surface)' 
             }}
           >
@@ -460,8 +555,8 @@ export default function VisualizationPage() {
 
         {/* Right Panel (Preview) */}
         <div className="qb-right-panel" style={{ background: 'var(--color-bg-base)' }}>
-          <div className={`relative h-full w-full flex flex-col transition-all duration-700 ${isFullscreen ? 'p-1' : 'p-8'}`}>
-            
+          <div className="relative h-full w-full flex flex-col p-8">
+
             {error ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center">
                 <div className="w-14 h-14 rounded-full bg-rose-muted border border-rose/20 flex items-center justify-center mb-5">
@@ -494,12 +589,12 @@ export default function VisualizationPage() {
                   </div>
                 )}
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <ChartPreview 
-                    data={queryData} 
-                    config={config} 
-                    isBuilder={true} 
-                    isFullscreen={isFullscreen}
-                    onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
+                  <ChartPreview
+                    data={queryData}
+                    config={config}
+                    isBuilder={true}
+                    isFullscreen={false}
+                    onToggleFullscreen={() => setIsFullscreen(true)}
                     onConfigChange={setConfig}
                   />
                 </div>
@@ -525,6 +620,103 @@ export default function VisualizationPage() {
           </div>
         </div>
       </div>
+
+      {/* Add to Dashboard Modal */}
+      <Modal
+        open={showAddToDash}
+        onClose={() => setShowAddToDash(false)}
+        title="Add to Dashboard"
+      >
+        {dashboards.length === 0 ? (
+          <div className="flex flex-col items-center gap-4 py-8 text-center">
+            <LayoutDashboard size={32} className="text-text-quaternary/40" />
+            <p className="text-[13px] text-text-tertiary">No dashboards found.</p>
+            <button
+              className="qb-btn qb-btn--primary text-[12px]"
+              onClick={() => { setShowAddToDash(false); navigate('/dashboard'); }}
+            >
+              <Plus size={13} /> Create Dashboard
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto custom-scrollbar pr-1">
+            <p className="text-[12px] text-text-tertiary mb-2">
+              Select a dashboard to add <strong className="text-text-primary">"{vizName}"</strong> to:
+            </p>
+            {dashboards.map((dash) => (
+              <button
+                key={dash.id}
+                onClick={() => handleAddToDashboard(dash.id)}
+                disabled={addingToDash}
+                className="flex items-center justify-between px-4 py-3 rounded-xl bg-bg-base border border-border-muted hover:border-accent/40 hover:bg-bg-muted transition-all text-left group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-accent-muted flex items-center justify-center shrink-0">
+                    <LayoutDashboard size={15} className="text-accent" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors truncate">
+                      {dash.name}
+                    </div>
+                    <div className="text-[11px] text-text-quaternary">
+                      {dash.widgets?.length || 0} widgets · {dash.tabs?.length || 1} tabs
+                    </div>
+                  </div>
+                </div>
+                <Plus size={14} className="text-text-quaternary group-hover:text-accent transition-colors shrink-0 ml-2" />
+              </button>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* ── True Fullscreen Overlay ── */}
+      {isFullscreen && (
+        <div
+          className="fixed inset-0 z-[9999]"
+          style={{ background: 'var(--color-bg-base)', display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw' }}
+        >
+          {/* Thin escape bar */}
+          <div
+            className="flex items-center justify-between px-5 py-2 shrink-0 border-b border-border-muted"
+            style={{ background: 'var(--color-bg-surface)' }}
+          >
+            <span className="text-[11px] font-black text-text-quaternary uppercase tracking-widest">
+              {config.title || 'Live Insight'} — Fullscreen
+            </span>
+            <button
+              onClick={() => setIsFullscreen(false)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bg-muted border border-border-muted text-[10px] font-black text-text-secondary uppercase tracking-wider hover:text-text-primary hover:bg-bg-subtle transition-all"
+            >
+              <Minimize2 size={12} /> Exit Fullscreen
+            </button>
+          </div>
+
+          {/* Chart fills remaining space */}
+          <div className="flex-1 min-h-0 p-6" style={{ display: 'flex', flexDirection: 'column' }}>
+            <div
+              className="border border-border-muted rounded-2xl overflow-hidden relative"
+              style={{ flex: 1, minHeight: 0, background: 'var(--color-bg-surface)', display: 'flex', flexDirection: 'column' }}
+            >
+              {loading && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center" style={{ background: 'var(--color-bg-base)', opacity: 0.8 }}>
+                  <Loader2 size={36} className="text-accent animate-spin" />
+                </div>
+              )}
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <ChartPreview
+                  data={queryData}
+                  config={config}
+                  isBuilder={true}
+                  isFullscreen={true}
+                  onToggleFullscreen={() => setIsFullscreen(false)}
+                  onConfigChange={setConfig}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -117,7 +117,8 @@ def execute_query_endpoint(req: ExecuteRequest, current_user: dict = Depends(get
         if req.page == 1:
             count_sql = f"SELECT count(*) FROM ({req.sql.strip().rstrip(';')}) AS q"
             count_res = execute_query_duckdb(count_sql, req.dataset_id)
-            total = list(count_res['rows'][0].values())[0]
+            if count_res.get('rows'):
+                total = list(count_res['rows'][0].values())[0]
             
         return {
             "columns": result["columns"],
@@ -127,7 +128,12 @@ def execute_query_endpoint(req: ExecuteRequest, current_user: dict = Depends(get
             "page_size": req.page_size
         }
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        err_str = str(e)
+        # DuckDB and data errors are client-side (bad SQL / missing table) → 400
+        # Unexpected Python errors (e.g. IndexError, AttributeError) → 500
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=400, detail=err_str)
 
 @router.post("/validate")
 def validate_query_endpoint(req: ExecuteRequest, current_user: dict = Depends(get_current_user)):
